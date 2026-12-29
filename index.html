@@ -288,12 +288,7 @@
                     </div>
                     <div>
                         <h3 class="font-bold text-navy-900 text-sm">Quy định tính điểm trừ vi phạm nội quy (Áp dụng toàn trường)</h3>
-                        <p class="text-xs text-slate-600 mt-1 leading-relaxed">
-                            <span class="inline-flex items-center px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-bold mr-1">-5 điểm / lỗi:</span>
-                            Vi phạm <strong>Mũ / Xe máy</strong>, <strong>Mua đồ ăn trong trường</strong>, <strong>Vệ sinh</strong>, <strong>Chống đối</strong>.
-                            <span class="inline-flex items-center px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-bold ml-2 mr-1">-1 điểm / lỗi:</span>
-                            Các lỗi còn lại (Đi muộn, Phù hiệu, Dép lê, Đồng phục, Nề nếp, Xe đạp, SDĐT, Vắng/Bỏ tiết...).
-                        </p>
+                        <p id="dashboard-rules-text" class="text-xs text-slate-600 mt-1 leading-relaxed"></p>
                     </div>
                 </div>
                 <div class="flex items-center gap-2 shrink-0">
@@ -1236,7 +1231,7 @@
             <div class="bg-navy-800 px-6 py-4 text-white flex items-center justify-between shrink-0">
                 <div>
                     <h3 class="font-extrabold text-base" id="violation-modal-title">GHI NHẬN HỌC SINH VI PHẠM NỘI QUY</h3>
-                    <p class="text-xs text-navy-200" id="violation-modal-subtitle">Tự động trừ 5đ (Mũ/Xe máy, Mua đồ ăn, Vệ sinh) và 1đ (Các lỗi khác)</p>
+                    <p class="text-xs text-navy-200" id="violation-modal-subtitle">Tự động tính tổng điểm trừ theo bảng trọng số cấu hình trong mục Quản trị</p>
                 </div>
                 <button onclick="closeModal('violation-modal')" class="text-white/70 hover:text-white p-1 cursor-pointer">
                     <i data-lucide="x" class="w-5 h-5"></i>
@@ -1306,7 +1301,7 @@
                                 <input type="number" id="vio-dongPhuc" min="0" max="10" value="0" onchange="updateModalDeductionPreview()" class="w-12 text-center font-bold text-amber-700 border border-slate-300 rounded py-0.5 text-xs">
                             </label>
                             <label class="flex items-center justify-between bg-white p-2.5 rounded-lg border border-amber-200 sm:col-span-2">
-                                <span class="text-xs font-semibold text-slate-700">Lỗi khác (Xe đạp, SDĐT, Nề nếp...)</span>
+                                <span class="text-xs font-semibold text-slate-700">Lỗi khác (Nề nếp, tác phong...)</span>
                                 <input type="number" id="vio-khac" min="0" max="10" value="0" onchange="updateModalDeductionPreview()" class="w-12 text-center font-bold text-amber-700 border border-slate-300 rounded py-0.5 text-xs">
                             </label>
                         </div>
@@ -2434,7 +2429,9 @@ function doPost(e) {
 
                 const clsVios = weekViolations.filter(v => v.className === cls);
                 let dailyDeduction = 0;
-                const counts = { muXeMay: 0, veSinh: 0, muaDoAn: 0, chongDoi: 0, diMuon: 0, phuHieu: 0, depLe: 0, dongPhuc: 0, khac: 0 };
+                const counts = { muXeMay: 0, veSinh: 0, muaDoAn: 0, chongDoi: 0, diMuon: 0, phuHieu: 0, depLe: 0, dongPhuc: 0, khac: 0, customHeavyPts: 0, customMinorPts: 0 };
+                const wMap = getViolationWeights();
+                const customTypesList = Array.isArray(appState?.customViolationTypes) ? appState.customViolationTypes : [];
 
                 clsVios.forEach(v => {
                     dailyDeduction += calcViolationPoints(v);
@@ -2447,6 +2444,14 @@ function doPost(e) {
                     counts.depLe += Number(v.depLe) || 0;
                     counts.dongPhuc += Number(v.dongPhuc) || 0;
                     counts.khac += Number(v.khac) || 0;
+                    customTypesList.forEach(ct => {
+                        const cnt = Number(v[ct.key]) || 0;
+                        if (cnt > 0) {
+                            const wt = getWeightValue(wMap, ct.key, 1);
+                            if (wt >= 5) counts.customHeavyPts += cnt * wt;
+                            else counts.customMinorPts += cnt * wt;
+                        }
+                    });
                 });
 
                 const lessonPoints = Number(sc.lessonPoints) || 0;
@@ -2885,8 +2890,15 @@ function doPost(e) {
             const g1List = standings.filter(s => s.group === 1).sort((a, b) => a.rank - b.rank || a.className.localeCompare(b.className));
             const g2List = standings.filter(s => s.group === 2).sort((a, b) => a.rank - b.rank || a.className.localeCompare(b.className));
 
-            const topG1 = g1List[0] || { className: '-', avgScore: 0 };
-            const topG2 = g2List[0] || { className: '-', avgScore: 0 };
+            const weekHasData = isWeekActiveForSchool(currentYearId, currentWeekNum);
+            const topG1List = weekHasData ? g1List.filter(r => r.rank === 1) : [];
+            const topG2List = weekHasData ? g2List.filter(r => r.rank === 1) : [];
+            const topG1Names = topG1List.length ? topG1List.map(r => r.className).join(', ') : 'Chưa có dữ liệu';
+            const topG2Names = topG2List.length ? topG2List.map(r => r.className).join(', ') : 'Chưa có dữ liệu';
+            const topG1Score = topG1List[0] ? topG1List[0].avgScore : 0;
+            const topG2Score = topG2List[0] ? topG2List[0].avgScore : 0;
+            const g1SizeCls = !topG1List.length ? 'text-base text-slate-400' : (topG1List.length > 2 ? 'text-sm sm:text-base leading-snug' : (topG1List.length > 1 ? 'text-base sm:text-lg leading-snug' : 'text-xl'));
+            const g2SizeCls = !topG2List.length ? 'text-base text-slate-400' : (topG2List.length > 2 ? 'text-sm sm:text-base leading-snug' : (topG2List.length > 1 ? 'text-base sm:text-lg leading-snug' : 'text-xl'));
             const totalWeekDeduction = standings.reduce((acc, s) => acc + s.totalDeduction, 0);
 
             document.getElementById('dashboard-kpis').innerHTML = `
@@ -2894,18 +2906,18 @@ function doPost(e) {
                     <div class="w-12 h-12 rounded-xl bg-gold-100 text-gold-600 flex items-center justify-center shrink-0">
                         <i data-lucide="trophy" class="w-6 h-6"></i>
                     </div>
-                    <div>
-                        <div class="text-xs font-semibold text-slate-500">Dẫn đầu Nhóm 1 (Tuần ${currentWeekNum})</div>
-                        <div class="text-xl font-extrabold text-navy-900 mt-0.5">${topG1.className} <span class="text-xs font-bold text-emerald-600">(${topG1.avgScore} đ)</span></div>
+                    <div class="min-w-0">
+                        <div class="text-xs font-semibold text-slate-500">Dẫn đầu Nhóm 1 (Tuần ${currentWeekNum})${topG1List.length > 1 ? ` • ${topG1List.length} lớp đồng hạng` : ''}</div>
+                        <div class="${g1SizeCls} font-extrabold text-navy-900 mt-0.5 break-words">${topG1Names} <span class="text-xs font-bold text-emerald-600 whitespace-nowrap">(${topG1Score} đ)</span></div>
                     </div>
                 </div>
                 <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex items-center gap-3.5">
                     <div class="w-12 h-12 rounded-xl bg-sky-100 text-sky-600 flex items-center justify-center shrink-0">
                         <i data-lucide="medal" class="w-6 h-6"></i>
                     </div>
-                    <div>
-                        <div class="text-xs font-semibold text-slate-500">Dẫn đầu Nhóm 2 (Tuần ${currentWeekNum})</div>
-                        <div class="text-xl font-extrabold text-navy-900 mt-0.5">${topG2.className} <span class="text-xs font-bold text-emerald-600">(${topG2.avgScore} đ)</span></div>
+                    <div class="min-w-0">
+                        <div class="text-xs font-semibold text-slate-500">Dẫn đầu Nhóm 2 (Tuần ${currentWeekNum})${topG2List.length > 1 ? ` • ${topG2List.length} lớp đồng hạng` : ''}</div>
+                        <div class="${g2SizeCls} font-extrabold text-navy-900 mt-0.5 break-words">${topG2Names} <span class="text-xs font-bold text-emerald-600 whitespace-nowrap">(${topG2Score} đ)</span></div>
                     </div>
                 </div>
                 <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex items-center gap-3.5">
@@ -2943,6 +2955,8 @@ function doPost(e) {
             document.getElementById('dashboard-g1-header').textContent = `BẢNG XẾP HẠNG NHÓM 1 (${g1List.length} LỚP)`;
             document.getElementById('dashboard-g1-sub').textContent = g1List.map(i => i.className).join(', ');
             document.getElementById('dashboard-g2-header').textContent = `BẢNG XẾP HẠNG NHÓM 2 (${g2List.length} LỚP)`;
+            const chartSubEl = document.getElementById('chart-week-subtitle');
+            if (chartSubEl) chartSubEl.textContent = `So sánh điểm trung bình của ${getAllClasses().length} lớp theo Nhóm 1 & Nhóm 2`;
 
             const renderRankBadge = (rank) => {
                 if (rank === 1) return `<span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-gold-400 text-navy-950 font-extrabold text-xs shadow-sm">1</span>`;
@@ -2971,7 +2985,44 @@ function doPost(e) {
                 </tr>
             `).join('');
 
+            renderDashboardRulesBanner();
             renderDashboardCharts(standings);
+        }
+
+        function renderDashboardRulesBanner() {
+            const el = document.getElementById('dashboard-rules-text');
+            if (!el) return;
+            const w = getViolationWeights();
+            const builtIn = [
+                { key: 'muXeMay', label: 'Mũ / Xe máy', def: 5 },
+                { key: 'veSinh', label: 'Vệ sinh', def: 5 },
+                { key: 'muaDoAn', label: 'Mua đồ ăn trong trường', def: 5 },
+                { key: 'chongDoi', label: 'Chống đối', def: 5 },
+                { key: 'diMuon', label: 'Đi muộn', def: 1 },
+                { key: 'phuHieu', label: 'Phù hiệu', def: 1 },
+                { key: 'depLe', label: 'Dép lê', def: 1 },
+                { key: 'dongPhuc', label: 'Đồng phục', def: 1 },
+                { key: 'khac', label: 'Lỗi khác', def: 1 }
+            ];
+            const custom = (Array.isArray(appState?.customViolationTypes) ? appState.customViolationTypes : [])
+                .filter(ct => !ct.disabled)
+                .map(ct => ({ key: ct.key, label: ct.label, def: 1 }));
+
+            const groups = new Map();
+            [...builtIn, ...custom].forEach(item => {
+                const pts = getWeightValue(w, item.key, item.def);
+                if (pts <= 0) return;
+                if (!groups.has(pts)) groups.set(pts, []);
+                groups.get(pts).push(item.label);
+            });
+
+            const sortedPts = Array.from(groups.keys()).sort((a, b) => b - a);
+            el.innerHTML = sortedPts.map((pts, idx) => {
+                const isHeavy = pts >= 5;
+                const badgeCls = isHeavy ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800';
+                const labelsHtml = groups.get(pts).map(lb => `<strong>${escapeHtml(lb)}</strong>`).join(', ');
+                return `<span class="inline-flex items-center px-2 py-0.5 rounded ${badgeCls} font-bold ${idx > 0 ? 'ml-2 ' : ''}mr-1">-${pts} điểm / lỗi:</span> ${labelsHtml}.`;
+            }).join(' ');
         }
 
         function updateDashboardDutyClass(newClass) {
@@ -3036,14 +3087,38 @@ function doPost(e) {
                 });
             }
 
-            const totals = { muXeMay: 0, veSinh: 0, muaDoAn: 0, chongDoi: 0, diMuon: 0, phuHieu: 0, depLe: 0, dongPhuc: 0, khac: 0 };
+            const totals = { muXeMay: 0, veSinh: 0, muaDoAn: 0, chongDoi: 0, diMuon: 0, phuHieu: 0, depLe: 0, dongPhuc: 0, khac: 0, customHeavyPts: 0, customMinorPts: 0 };
             standings.forEach(s => {
                 Object.keys(totals).forEach(k => totals[k] += s.counts[k] || 0);
             });
 
             const w = getViolationWeights();
-            const heavyPts = totals.muXeMay * (w.muXeMay ?? 5) + totals.veSinh * (w.veSinh ?? 5) + totals.muaDoAn * (w.muaDoAn ?? 5) + totals.chongDoi * (w.chongDoi ?? 5);
-            const minorPts = totals.diMuon * w.diMuon + totals.phuHieu * w.phuHieu + totals.depLe * w.depLe + totals.dongPhuc * w.dongPhuc + totals.khac * w.khac;
+            const heavyPts = totals.muXeMay * getWeightValue(w, 'muXeMay', 5)
+                + totals.veSinh * getWeightValue(w, 'veSinh', 5)
+                + totals.muaDoAn * getWeightValue(w, 'muaDoAn', 5)
+                + totals.chongDoi * getWeightValue(w, 'chongDoi', 5)
+                + totals.customHeavyPts;
+            const minorPts = totals.diMuon * getWeightValue(w, 'diMuon', 1)
+                + totals.phuHieu * getWeightValue(w, 'phuHieu', 1)
+                + totals.depLe * getWeightValue(w, 'depLe', 1)
+                + totals.dongPhuc * getWeightValue(w, 'dongPhuc', 1)
+                + totals.khac * getWeightValue(w, 'khac', 1)
+                + totals.customMinorPts;
+
+            const pieLabels = ['Mũ/Xe máy', 'Vệ sinh', 'Mua đồ ăn', 'Chống đối', 'Lỗi thường'];
+            const pieData = [
+                totals.muXeMay * getWeightValue(w, 'muXeMay', 5),
+                totals.veSinh * getWeightValue(w, 'veSinh', 5),
+                totals.muaDoAn * getWeightValue(w, 'muaDoAn', 5),
+                totals.chongDoi * getWeightValue(w, 'chongDoi', 5),
+                minorPts
+            ];
+            const pieColors = ['#e11d48', '#f97316', '#eab308', '#9333ea', '#3b82f6'];
+            if (totals.customHeavyPts > 0) {
+                pieLabels.splice(4, 0, 'Lỗi nặng tùy chỉnh');
+                pieData.splice(4, 0, totals.customHeavyPts);
+                pieColors.splice(4, 0, '#be123c');
+            }
 
             const ctxPie = document.getElementById('violationPieChart');
             if (ctxPie) {
@@ -3051,16 +3126,10 @@ function doPost(e) {
                 violationPieInstance = new Chart(ctxPie, {
                     type: 'doughnut',
                     data: {
-                        labels: ['Mũ/Xe máy (-5đ)', 'Vệ sinh (-5đ)', 'Mua đồ ăn (-5đ)', 'Chống đối (-5đ)', 'Lỗi thường (-1đ)'],
+                        labels: pieLabels,
                         datasets: [{
-                            data: [
-                                totals.muXeMay * (w.muXeMay ?? 5),
-                                totals.veSinh * (w.veSinh ?? 5),
-                                totals.muaDoAn * (w.muaDoAn ?? 5),
-                                totals.chongDoi * (w.chongDoi ?? 5),
-                                minorPts
-                            ],
-                            backgroundColor: ['#e11d48', '#f97316', '#eab308', '#9333ea', '#3b82f6'],
+                            data: pieData,
+                            backgroundColor: pieColors,
                             borderWidth: 0
                         }]
                     },
@@ -3176,7 +3245,18 @@ function doPost(e) {
                             <td class="px-2 py-2.5 bg-rose-50/50">${cellMark(v.muaDoAn, true)}</td>
                             <td class="px-2 py-2.5 bg-rose-50/50">${cellMark(v.chongDoi, true)}</td>
                             <td class="px-2 py-2.5">${cellMark(v.khac)}</td>
-                            <td class="px-3 py-2.5 text-left text-slate-600 max-w-xs">${escapeHtml(v.note || '')}</td>
+                            <td class="px-3 py-2.5 text-left text-slate-600 max-w-xs">${(() => {
+                                const wMap = getViolationWeights();
+                                const customBadges = (appState?.customViolationTypes || [])
+                                    .filter(ct => Number(v[ct.key]) > 0)
+                                    .map(ct => {
+                                        const wt = getWeightValue(wMap, ct.key, 1);
+                                        const clsB = wt >= 5 ? 'bg-rose-100 text-rose-800 border-rose-200' : 'bg-amber-100 text-amber-800 border-amber-200';
+                                        return `<span class="inline-block px-1.5 py-0.5 mr-1 mb-0.5 rounded border text-[10px] font-bold ${clsB}">${escapeHtml(ct.label)}: ${v[ct.key]} (-${wt * Number(v[ct.key])}đ)</span>`;
+                                    }).join('');
+                                const noteEsc = escapeHtml(v.note || '');
+                                return customBadges ? `<div class="mb-0.5">${customBadges}</div>${noteEsc}` : noteEsc;
+                            })()}</td>
                             <td class="px-3 py-2.5 bg-rose-50 font-extrabold text-rose-700">-${pts}</td>
                             ${editable ? `
                                 <td class="px-3 py-2.5 whitespace-nowrap">
@@ -3197,9 +3277,11 @@ function doPost(e) {
                 const list = allDayRecords.filter(v => v.className === cls);
                 const sum = { muXeMay: 0, veSinh: 0, muaDoAn: 0, chongDoi: 0, diMuon: 0, phuHieu: 0, depLe: 0, dongPhuc: 0, khac: 0 };
                 let pts = 0;
+                const customTypesForMat = Array.isArray(appState?.customViolationTypes) ? appState.customViolationTypes : [];
                 list.forEach(v => {
                     pts += calcViolationPoints(v);
                     Object.keys(sum).forEach(k => sum[k] += Number(v[k]) || 0);
+                    customTypesForMat.forEach(ct => { sum.khac += Number(v[ct.key]) || 0; });
                 });
                 const grp = getClassGroup(cls);
                 return `
@@ -3230,7 +3312,8 @@ function doPost(e) {
             const section = document.getElementById('vio-custom-types-section');
             const grid = document.getElementById('vio-custom-types-grid');
             if (!section || !grid) return;
-            const customTypes = Array.isArray(appState?.customViolationTypes) ? appState.customViolationTypes : [];
+            const allCustom = Array.isArray(appState?.customViolationTypes) ? appState.customViolationTypes : [];
+            const customTypes = allCustom.filter(ct => !ct.disabled || (recordObj && Number(recordObj[ct.key]) > 0));
             if (customTypes.length === 0) {
                 section.classList.add('hidden');
                 grid.innerHTML = '';
@@ -3241,9 +3324,10 @@ function doPost(e) {
             grid.innerHTML = customTypes.map(ct => {
                 const wt = getWeightValue(w, ct.key, 1);
                 const val = recordObj ? (Number(recordObj[ct.key]) || 0) : 0;
+                const disBadge = ct.disabled ? ' <span class="text-[10px] text-slate-400">(đã ngừng)</span>' : '';
                 return `
-                    <label class="flex items-center justify-between bg-white p-2.5 rounded-lg border border-sky-200 gap-2">
-                        <span class="text-xs font-semibold text-slate-800 truncate">${escapeHtml(ct.label)} <span class="text-rose-600 font-bold">(-${wt}đ)</span></span>
+                    <label class="flex items-center justify-between bg-white p-2.5 rounded-lg border ${wt >= 5 ? 'border-rose-200' : 'border-sky-200'} gap-2">
+                        <span class="text-xs font-semibold text-slate-800 truncate">${escapeHtml(ct.label)}${disBadge} <span class="${wt >= 5 ? 'text-rose-600' : 'text-amber-700'} font-bold">(-${wt}đ)</span></span>
                         <input type="number" id="vio-${ct.key}" min="0" max="10" value="${val}" onchange="updateModalDeductionPreview()" class="w-12 text-center font-bold text-sky-800 border border-slate-300 rounded py-0.5 text-xs shrink-0">
                     </label>
                 `;
@@ -3799,7 +3883,18 @@ function doPost(e) {
                 entry.depLe += cDl;
                 entry.dongPhuc += cDp;
                 entry.khac += cKh;
-                const customErr = (appState?.customViolationTypes || []).reduce((acc, ct) => acc + (Number(v[ct.key]) || 0), 0);
+                const wMapStu = getViolationWeights();
+                let customErr = 0;
+                let customHeavyCnt = 0;
+                (appState?.customViolationTypes || []).forEach(ct => {
+                    const cnt = Number(v[ct.key]) || 0;
+                    if (cnt > 0) {
+                        entry[ct.key] = (entry[ct.key] || 0) + cnt;
+                        customErr += cnt;
+                        if (getWeightValue(wMapStu, ct.key, 1) >= 5) customHeavyCnt += cnt;
+                    }
+                });
+                entry.customHeavyErrors = (entry.customHeavyErrors || 0) + customHeavyCnt;
                 entry.totalErrors += (cMu + cVs + cAn + cCd + cDm + cPh + cDl + cDp + cKh + customErr);
                 entry.totalPoints += calcViolationPoints(v);
                 entry.daysSet.add(v.dateISO || `${v.weekNum}-${v.dayIndex}`);
@@ -3929,8 +4024,8 @@ function doPost(e) {
                     <div class="text-base font-extrabold text-amber-900">${stu.totalErrors} lỗi</div>
                 </div>
                 <div class="bg-rose-50 p-2.5 rounded-xl border border-rose-200 text-center">
-                    <div class="text-[11px] text-rose-800">Lỗi nặng (-5đ)</div>
-                    <div class="text-base font-extrabold text-rose-700">${stu.muXeMay + stu.veSinh + stu.muaDoAn + stu.chongDoi} lỗi</div>
+                    <div class="text-[11px] text-rose-800">Lỗi nặng (≥5đ)</div>
+                    <div class="text-base font-extrabold text-rose-700">${stu.muXeMay + stu.veSinh + stu.muaDoAn + stu.chongDoi + (stu.customHeavyErrors || 0)} lỗi</div>
                 </div>
                 <div class="bg-rose-100 p-2.5 rounded-xl border border-rose-300 text-center">
                     <div class="text-[11px] text-rose-900">Tổng điểm trừ</div>
@@ -3955,6 +4050,9 @@ function doPost(e) {
                 if (v.depLe) tags.push(`Dép lê (${v.depLe})`);
                 if (v.dongPhuc) tags.push(`Đồng phục (${v.dongPhuc})`);
                 if (v.khac) tags.push(`Khác (${v.khac})`);
+                (appState?.customViolationTypes || []).forEach(ct => {
+                    if (Number(v[ct.key]) > 0) tags.push(`${ct.label} (${v[ct.key]})`);
+                });
 
                 return `
                     <tr class="hover:bg-slate-50">
@@ -4962,6 +5060,20 @@ function doPost(e) {
             if (vioCls) {
                 vioCls.innerHTML = getAllClasses().map(c => `<option value="${c}">${c}</option>`).join('');
             }
+            const gFilter = document.getElementById('global-group-filter');
+            if (gFilter) {
+                const allC = getAllClasses();
+                const c10 = allC.filter(c => getClassGrade(c) === '10').length;
+                const c11 = allC.filter(c => getClassGrade(c) === '11').length;
+                const c12 = allC.filter(c => getClassGrade(c) === '12').length;
+                Array.from(gFilter.options).forEach(opt => {
+                    if (opt.value === 'K10') opt.textContent = `Khối 10 (${c10} lớp)`;
+                    if (opt.value === 'K11') opt.textContent = `Khối 11 (${c11} lớp)`;
+                    if (opt.value === 'K12') opt.textContent = `Khối 12 (${c12} lớp)`;
+                });
+            }
+            const allGrpBtn = document.querySelector('#admin-group-grade-filters button[data-grade="ALL"]');
+            if (allGrpBtn) allGrpBtn.textContent = `Tất cả (${getAllClasses().length})`;
             onStudentGradeFilterChange();
         }
 
